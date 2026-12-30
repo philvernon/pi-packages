@@ -1993,3 +1993,46 @@ test("IntelliSense location picker input preserves strict and navigation current
   assert.equal(snapshot.isNavigationCurrent(), false);
   h.shutdown();
 });
+
+test("observer reads pi-tui childLines layouts without mouseLayout", async () => {
+  const { TranscriptRenderObserver } = await import("../transcript-observer.ts");
+  class AssistantMessageComponent {
+    render(): string[] { return ["hello world"]; }
+  }
+  class TranscriptContainer {
+    children: any[];
+    childLines: any;
+    constructor(children: any[]) { this.children = children; }
+    render(width: number): string[] {
+      const parts = this.children.map((child) => child.render(width));
+      const lines = parts.flat();
+      this.childLines = { width, children: [...this.children], parts, lines };
+      return lines;
+    }
+    invalidate(): void {}
+  }
+  class DocumentContainer {
+    children: any[];
+    childLines: any;
+    constructor(children: any[]) { this.children = children; }
+    render(width: number): string[] {
+      const parts = this.children.map((child) => child.render(width));
+      const lines = parts.flat();
+      this.childLines = { width, children: [...this.children], parts, lines };
+      return lines;
+    }
+    invalidate(): void {}
+  }
+  const transcript = new TranscriptContainer([new AssistantMessageComponent()]);
+  const header = { render: () => ["header"], invalidate: () => {} };
+  const resources = { render: () => ["resources"], invalidate: () => {} };
+  const document = new DocumentContainer([header, resources, transcript]);
+  const observer = new TranscriptRenderObserver({ getRoots: () => [document] });
+  assert.deepEqual(observer.items(), []);
+  document.render(80);
+  const items = observer.items();
+  assert.equal(items.length, 1);
+  assert.equal(items[0]?.kind, "message");
+  assert.equal(items[0]?.text, "hello world");
+  assert.equal(items[0]?.startRow, 2);
+});

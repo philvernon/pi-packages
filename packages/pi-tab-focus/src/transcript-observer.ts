@@ -40,6 +40,12 @@ type ComponentWithChildren = Component & {
     width: number;
     children: Array<{ component: Component; height: number }>;
   };
+  childLines?: {
+    width: number;
+    children: Component[];
+    parts: string[][];
+    lines: string[];
+  };
 };
 
 type TranscriptMount = {
@@ -258,24 +264,63 @@ type MutableRenderable = Component & {
   render: (width: number) => string[];
 };
 
+type ChildLayout = {
+  heights: number[];
+  parts?: string[][];
+};
+
+function childLayout(
+  container: ComponentWithChildren,
+  children: Component[],
+): ChildLayout | undefined {
+  const mouseLayout = container.mouseLayout?.children;
+  if (mouseLayout && mouseLayout.length === children.length) {
+    const heights: number[] = [];
+    for (let index = 0; index < children.length; index++) {
+      const measured = mouseLayout[index];
+      if (!measured || measured.component !== children[index]) return undefined;
+      heights.push(measured.height);
+    }
+    return { heights };
+  }
+
+  const childLines = container.childLines;
+  if (
+    !childLines ||
+    !Array.isArray(childLines.children) ||
+    !Array.isArray(childLines.parts) ||
+    childLines.children.length !== children.length
+  ) {
+    return undefined;
+  }
+  for (let index = 0; index < children.length; index++) {
+    if (childLines.children[index] !== children[index]) return undefined;
+  }
+  return {
+    heights: childLines.parts.map((part) => part.length),
+    parts: childLines.parts,
+  };
+}
+
 function renderedChildLines(
   container: ComponentWithChildren,
   children: Component[],
   lines: string[],
 ): string[][] | undefined {
-  const layout = container.mouseLayout?.children;
-  if (!layout || layout.length !== children.length) return undefined;
+  const layout = childLayout(container, children);
+  if (!layout) return undefined;
+
+  if (layout.parts) {
+    const height = layout.heights.reduce((sum, value) => sum + value, 0);
+    if (height !== lines.length) return undefined;
+    return layout.parts.map((part) => part.slice());
+  }
 
   const rendered: string[][] = [];
   let row = 0;
-
-  for (let index = 0; index < children.length; index++) {
-    const child = children[index];
-    const measured = layout[index];
-    if (!measured || measured.component !== child) return undefined;
-
-    rendered.push(lines.slice(row, row + measured.height));
-    row += measured.height;
+  for (const height of layout.heights) {
+    rendered.push(lines.slice(row, row + height));
+    row += height;
   }
 
   return row === lines.length ? rendered : undefined;
@@ -422,19 +467,12 @@ export class TranscriptRenderObserver {
         lines = originalRender.call(this, width);
       } finally {
         const transcriptIndex = transcript ? children.indexOf(transcript) : -1;
-        const layout = parent.mouseLayout?.children;
+        const layout = childLayout(parent, children);
 
-        if (
-          transcriptIndex >= 0 &&
-          layout &&
-          layout.length === children.length &&
-          layout.every(
-            (entry, index) => entry.component === children[index],
-          )
-        ) {
-          const startRow = layout
+        if (transcriptIndex >= 0 && layout) {
+          const startRow = layout.heights
             .slice(0, transcriptIndex)
-            .reduce((sum, entry) => sum + entry.height, 0);
+            .reduce((sum, height) => sum + height, 0);
 
           if (startRow !== observer.transcriptStartRow) {
             observer.transcriptStartRow = startRow;
